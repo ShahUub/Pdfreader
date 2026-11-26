@@ -1,11 +1,11 @@
 name: Build APK
-on: workflow_dispatch
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip PdfAnnotator.zip
+      - run: unzip -o PdfAnnotator.zip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
