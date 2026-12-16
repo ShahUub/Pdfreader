@@ -1,0 +1,8 @@
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <!-- Light dialogs instead of the default black ones. -->
+        <item name="android:alertDialogTheme">@android:style/Theme.Material.Light.Dialog.Alert</item>
+        <item name="android:colorAccent">#7C5CFF</item>
+        <item name="android:colorControlActivated">#7C5CFF</item>
+    </style>
+</resources>
