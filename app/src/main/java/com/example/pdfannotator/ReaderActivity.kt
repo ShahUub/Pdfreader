@@ -8,14 +8,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
-import android.transition.AutoTransition
-import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -41,7 +38,10 @@ class ReaderActivity : Activity() {
     private lateinit var bookmarkButton: ImageView
     private lateinit var nightButton: ImageView
     private lateinit var pageChip: TextView
-    private val toolViews = mutableMapOf<Tool, View>()
+    private lateinit var toolStrip: ToolStrip
+    private var noteSize = 18f
+    private var noteMath = false
+    private var noteTarget: Triple<Int, Float, Float>? = null
 
     private val worker = Executors.newSingleThreadExecutor()
     private var document: PdfDocumentSource? = null
@@ -74,6 +74,10 @@ class ReaderActivity : Activity() {
         screen.addView(editor, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
             setMargins(dp(10), 0, dp(10), dp(10))
         })
+        editor.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (editor.visibility == View.VISIBLE && bottom - top != oldBottom - oldTop) revealNote()
+        }
+        reader.onResized = { if (editor.visibility == View.VISIBLE) revealNote() }
         setScreen(screen)
         selectTool(Tool.PAN)
         updateHistory()
@@ -81,9 +85,11 @@ class ReaderActivity : Activity() {
     }
 
     private fun pill() = LinearLayout(this).apply {
-        background = rounded(Palette.island, 32, 0x30FFFFFF)
+        background = rounded(Palette.island, 28, 0x30FFFFFF)
         elevation = dp(12).toFloat()
-        setPadding(dp(8), dp(8), dp(8), dp(8))
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        clipChildren = false
+        clipToPadding = false
         // Stop touches on gaps in the bar from drawing on the page underneath.
         isClickable = true
     }
@@ -109,37 +115,19 @@ class ReaderActivity : Activity() {
             }, square(46))
         }
 
-        val toolRow = centered()
-        Tool.values().forEach { tool ->
-            val (icon, name) = when (tool) {
-                Tool.PAN -> R.drawable.ic_move to "Move"
-                Tool.PEN -> R.drawable.ic_pen to "Pen"
-                Tool.HIGHLIGHT -> R.drawable.ic_highlight to "Marker"
-                Tool.TEXT -> R.drawable.ic_text to "Text"
-                Tool.MATH -> R.drawable.ic_math to "Math"
-                Tool.ERASER -> R.drawable.ic_eraser to "Erase"
+        toolStrip = ToolStrip(this).apply {
+            items = Tool.values().map { tool ->
+                val (icon, name) = when (tool) {
+                    Tool.PAN -> R.drawable.ic_move to "Move"
+                    Tool.PEN -> R.drawable.ic_pen to "Pen"
+                    Tool.HIGHLIGHT -> R.drawable.ic_highlight to "Marker"
+                    Tool.TEXT -> R.drawable.ic_text to "Text"
+                    Tool.MATH -> R.drawable.ic_math to "Math"
+                    Tool.ERASER -> R.drawable.ic_eraser to "Erase"
+                }
+                ToolStrip.Item(tool, icon, name)
             }
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                contentDescription = name
-                addView(ImageView(context).apply { setImageResource(icon) }, square(24))
-                addView(TextView(context).apply {
-                    text = name
-                    textSize = 10f
-                    maxLines = 1
-                    setTextColor(Color.WHITE)
-                    gravity = Gravity.CENTER
-                })
-                isClickable = true
-                isFocusable = true
-                onTap { selectTool(tool) }
-            }
-            toolViews[tool] = item
-            toolRow.addView(item, LinearLayout.LayoutParams(dp(50), WRAP_CONTENT).apply {
-                setMargins(dp(1), 0, dp(1), 0)
-            })
-            item.minimumHeight = dp(54)
+            onSelect = { tool -> selectTool(tool) }
         }
 
         options = centered().apply { visibility = View.GONE }
@@ -159,13 +147,13 @@ class ReaderActivity : Activity() {
 
         val actionRow = centered().apply {
             addView(colorButton, square(46))
-            addView(iconButton(R.drawable.ic_width, "Pen width") { toggleOptions("width") }, square(46))
+            addView(iconButton(R.drawable.ic_width, "Size") { toggleOptions("width") }, square(46))
             addView(divider())
             addView(undoButton, square(46))
             addView(redoButton, square(46))
             addView(divider())
             addView(iconButton(R.drawable.ic_check, "Done") { setAnnotating(false) }.apply {
-                background = ripple(rounded(Palette.accent, 23), 23)
+                background = ripple(gradient(23), 23)
             }, square(46))
         }
 
@@ -173,7 +161,7 @@ class ReaderActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             visibility = View.GONE
-            addView(toolRow)
+            addView(toolStrip)
             addView(options, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
                 .apply { topMargin = dp(6) })
             addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
@@ -222,15 +210,13 @@ class ReaderActivity : Activity() {
         }
     }
 
-    private fun animateLayout() {
-        TransitionManager.beginDelayedTransition(screen, AutoTransition().apply {
-            setDuration(220)
-            setInterpolator(DecelerateInterpolator())
-        })
+    /** A short fade, used instead of animating view bounds, which could leave parts misaligned. */
+    private fun fade(view: View) {
+        view.alpha = 0f
+        view.animate().alpha(1f).setDuration(160).start()
     }
 
     private fun toggleOptions(kind: String) {
-        animateLayout()
         if (options.visibility == View.VISIBLE && options.tag == kind) {
             options.visibility = View.GONE
             return
@@ -244,20 +230,39 @@ class ReaderActivity : Activity() {
                 options.addView(swatch(name, value, 28, reader.inkColor == value) {
                     reader.inkColor = value
                     updateColorDot()
+                    updateDraft()
                     toggleOptions("color")
                 }, square(44))
             }
         } else {
-            listOf("Fine" to 1f, "Medium" to 2.5f, "Thick" to 5f, "Extra thick" to 9f)
-                .forEachIndexed { i, (name, value) ->
-                    options.addView(swatch(name, Color.WHITE, 8 + i * 6, reader.penWidth == value) {
-                        reader.penWidth = value
-                        selectTool(Tool.PEN)
-                        toggleOptions("width")
-                    }, square(48))
+            // The size button adjusts whichever tool is active, and never switches tools.
+            when (reader.tool) {
+                Tool.HIGHLIGHT -> sizeChoices(
+                    listOf("Thin" to 8f, "Medium" to 14f, "Thick" to 22f, "Extra thick" to 32f),
+                    reader.markerWidth) { reader.markerWidth = it }
+                Tool.TEXT, Tool.MATH -> sizeChoices(
+                    listOf("Small" to 12f, "Medium" to 18f, "Large" to 26f, "Huge" to 36f),
+                    noteSize) {
+                    noteSize = it
+                    editor.setSize(it)
+                    updateDraft()
                 }
+                else -> sizeChoices(
+                    listOf("Fine" to 1f, "Medium" to 2.5f, "Thick" to 5f, "Extra thick" to 9f),
+                    reader.penWidth) { reader.penWidth = it }
+            }
         }
         options.visibility = View.VISIBLE
+        fade(options)
+    }
+
+    private fun sizeChoices(choices: List<Pair<String, Float>>, current: Float, apply: (Float) -> Unit) {
+        choices.forEachIndexed { i, (name, value) ->
+            options.addView(swatch(name, Color.WHITE, 8 + i * 6, current == value) {
+                apply(value)
+                toggleOptions("width")
+            }, square(48))
+        }
     }
 
     /** A round choice, with a ring when selected. */
@@ -322,31 +327,37 @@ class ReaderActivity : Activity() {
 
     private fun setAnnotating(value: Boolean) {
         annotating = value
-        if (!value && editor.visibility == View.VISIBLE) editor.close()
-        animateLayout()
+        if (!value && editor.visibility == View.VISIBLE) finishNote()
         collapsed.visibility = if (value) View.GONE else View.VISIBLE
         expanded.visibility = if (value) View.VISIBLE else View.GONE
         options.visibility = View.GONE
+        fade(if (value) expanded else collapsed)
         // The dock steps aside while drawing.
         dock.visibility = if (value) View.GONE else View.VISIBLE
         selectTool(if (value) Tool.PEN else Tool.PAN)
     }
 
     private fun selectTool(tool: Tool) {
-        reader.tool = tool
-        toolViews.forEach { (t, view) ->
-            view.background = ripple(if (t == tool) rounded(Palette.accent, 18) else null, 18)
-            view.isSelected = t == tool
+        if (editor.visibility == View.VISIBLE) {
+            // Tapping the active tool again keeps what is being typed.
+            if (tool == reader.tool) return
+            finishNote()
         }
+        reader.tool = tool
+        toolStrip.selected = tool
+        options.visibility = View.GONE
     }
 
     /** In reading mode, a tap hides or shows the floating bars. */
     private fun toggleBars() {
         if (annotating) return
-        animateLayout()
         val next = if (dock.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         island.visibility = next
         dock.visibility = next
+        if (next == View.VISIBLE) {
+            fade(island)
+            fade(dock)
+        }
     }
 
     private fun toggleNight() {
@@ -386,21 +397,54 @@ class ReaderActivity : Activity() {
 
     private fun askForNote(page: Int, x: Float, y: Float) {
         val store = reader.store ?: return
-        val math = reader.tool == Tool.MATH
-        editor.onDone = { text ->
-            val note = if (math) Annotation.MathNote(reader.inkColor, x, y, text, 18f)
-            else Annotation.Note(reader.inkColor, x, y, text, 14f)
-            store.add(page, note)
-            reader.invalidate()
-            editor.close()
+        if (editor.visibility == View.VISIBLE) {
+            // Tapping the page while typing moves the note there.
+            noteTarget = Triple(page, x, y)
+            updateDraft()
+            revealNote()
+            return
         }
-        editor.onCancel = { editor.close() }
-        editor.open(math, reader.inkColor)
+        noteMath = reader.tool == Tool.MATH
+        noteTarget = Triple(page, x, y)
+        editor.onTextChange = { updateDraft() }
+        editor.onSize = { size ->
+            noteSize = size
+            updateDraft()
+        }
+        editor.onDone = { text ->
+            noteTarget?.let { (target, nx, ny) -> store.add(target, makeNote(text, nx, ny)) }
+            finishNote()
+        }
+        editor.onCancel = { finishNote() }
+        editor.open(noteMath, reader.inkColor, noteSize)
+        updateDraft()
+    }
+
+    private fun makeNote(text: String, x: Float, y: Float): Annotation =
+        if (noteMath) Annotation.MathNote(reader.inkColor, x, y, text, noteSize * 1.15f)
+        else Annotation.Note(reader.inkColor, x, y, text, noteSize)
+
+    /** Shows what is being typed on the page, at the spot that was tapped. */
+    private fun updateDraft() {
+        val (page, x, y) = noteTarget ?: return
+        val text = editor.text()
+        reader.setDraft(page, x, y, if (text.isBlank()) null else makeNote(text, x, y))
+    }
+
+    private fun revealNote() {
+        val (page, x, y) = noteTarget ?: return
+        reader.reveal(page, x, y, (editor.height + dp(10)).toFloat())
+    }
+
+    private fun finishNote() {
+        editor.close()
+        reader.clearDraft()
+        noteTarget = null
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (editor.visibility == View.VISIBLE) editor.close() else super.onBackPressed()
+        if (editor.visibility == View.VISIBLE) finishNote() else super.onBackPressed()
     }
 
     private fun history(undo: Boolean) {

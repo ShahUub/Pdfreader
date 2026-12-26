@@ -16,6 +16,9 @@ sealed class Annotation {
     abstract fun hits(x: Float, y: Float, radius: Float): Boolean
     abstract fun toJson(): JSONObject
 
+    /** The area a text-like annotation covers, or null for drawings. */
+    open fun bounds(): RectF? = null
+
     class Stroke(
         override val color: Int,
         val width: Float,
@@ -79,11 +82,15 @@ sealed class Annotation {
             }
         }
 
-        override fun hits(x: Float, y: Float, radius: Float): Boolean {
+        override fun bounds(): RectF {
             val paint = paint()
             val lines = text.split("\n")
             val width = lines.maxOf { paint.measureText(it) }
-            val box = RectF(this.x, this.y - size, this.x + width, this.y + (lines.size - 1) * size * 1.2f + size * 0.3f)
+            return RectF(x, y - size, x + width, y + (lines.size - 1) * size * 1.2f + size * 0.3f)
+        }
+
+        override fun hits(x: Float, y: Float, radius: Float): Boolean {
+            val box = bounds()
             box.inset(-radius, -radius)
             return box.contains(x, y)
         }
@@ -107,10 +114,12 @@ sealed class Annotation {
             box.draw(canvas, x, y, paint)
         }
 
+        override fun bounds(): RectF = RectF(x, y - box.asc, x + box.w, y + box.desc)
+
         override fun hits(x: Float, y: Float, radius: Float): Boolean {
-            val bounds = RectF(this.x, this.y - box.asc, this.x + box.w, this.y + box.desc)
-            bounds.inset(-radius, -radius)
-            return bounds.contains(x, y)
+            val area = bounds()
+            area.inset(-radius, -radius)
+            return area.contains(x, y)
         }
 
         override fun toJson(): JSONObject = JSONObject().put("type", "math").put("color", color)

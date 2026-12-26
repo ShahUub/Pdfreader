@@ -61,6 +61,8 @@ class MathPreview(context: Context) : View(context) {
 class NoteEditor(context: Context) : LinearLayout(context) {
     var onDone: ((String) -> Unit)? = null
     var onCancel: (() -> Unit)? = null
+    var onTextChange: (() -> Unit)? = null
+    var onSize: ((Float) -> Unit)? = null
 
     private class Chip(val label: String, val insert: String, val cursor: Int = insert.length)
 
@@ -69,6 +71,11 @@ class NoteEditor(context: Context) : LinearLayout(context) {
     private val symbols = HorizontalScrollView(context)
     private val help = TextView(context)
     private val field = EditText(context)
+    private val place = TextView(context)
+
+    private val sizes = listOf("S" to 12f, "M" to 18f, "L" to 26f, "XL" to 36f)
+    private val sizeViews = mutableListOf<TextView>()
+    private var size = 18f
 
     private val chips = listOf(
         Chip("a/b", "()/()", 1), Chip("x²", "^()", 2), Chip("x₂", "_()", 2), Chip("√", "√()", 2),
@@ -91,7 +98,41 @@ class NoteEditor(context: Context) : LinearLayout(context) {
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
         }
-        addView(title)
+        val sizeRow = LinearLayout(context)
+        sizes.forEachIndexed { i, (label, value) ->
+            val chip = TextView(context).apply {
+                text = label
+                textSize = 12f + i
+                setTextColor(Color.WHITE)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                isClickable = true
+                onTap {
+                    size = value
+                    refreshSizes()
+                    onSize?.invoke(value)
+                }
+            }
+            sizeViews.add(chip)
+            sizeRow.addView(chip, LinearLayout.LayoutParams(context.dp(40), context.dp(34)).apply {
+                marginStart = context.dp(4)
+            })
+        }
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(sizeRow)
+        }
+        addView(header)
+
+        place.apply {
+            text = "Tap anywhere on the page to move it there. The dashed box shows where it will be."
+            textSize = 12f
+            setTextColor(Palette.muted)
+        }
+        addView(place, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = context.dp(4)
+        })
 
         preview.background = context.rounded(Color.WHITE, 14)
         addView(preview, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(76)).apply {
@@ -130,6 +171,7 @@ class NoteEditor(context: Context) : LinearLayout(context) {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     preview.expr = s?.toString() ?: ""
+                    onTextChange?.invoke()
                 }
             })
         }
@@ -194,7 +236,24 @@ class NoteEditor(context: Context) : LinearLayout(context) {
         if (text.isEmpty()) onCancel?.invoke() else onDone?.invoke(text)
     }
 
-    fun open(math: Boolean, ink: Int) {
+    fun text(): String = field.text.toString()
+
+    fun setSize(value: Float) {
+        size = value
+        refreshSizes()
+    }
+
+    private fun refreshSizes() {
+        sizeViews.forEachIndexed { i, view ->
+            val on = sizes[i].second == size
+            view.background = context.ripple(
+                if (on) context.gradient(10) else context.rounded(Palette.background, 10), 10)
+        }
+    }
+
+    fun open(math: Boolean, ink: Int, initialSize: Float) {
+        size = initialSize
+        refreshSizes()
         title.text = if (math) "Add math" else "Add text"
         val mathVisibility = if (math) View.VISIBLE else View.GONE
         preview.visibility = mathVisibility

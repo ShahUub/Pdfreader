@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -31,6 +32,8 @@ class ReaderView(context: Context) : View(context) {
     var tool = Tool.PAN
     var inkColor = Color.RED
     var penWidth = 2.5f
+    var markerWidth = 14f
+    var onResized: (() -> Unit)? = null
     var night = false
         set(value) { field = value; invalidate() }
     var onTextRequest: ((Int, Float, Float) -> Unit)? = null
@@ -165,10 +168,81 @@ class ReaderView(context: Context) : View(context) {
             scrollYpx *= ratio
         }
         clamp()
+        onResized?.invoke()
     }
 
     private fun maxScrollX() = max(0f, docWidth * scale - width)
-    private fun maxScrollY() = max(0f, docHeight * scale + padTop + padBottom - height)
+    private fun maxScrollY() = max(0f, docHeight * scale + padTop + padBottom + extraBottom - height)
+
+    // ---- the note being typed: shown on the page with an outline and a target
+    private var draft: Annotation? = null
+    private var draftPage = -1
+    private var draftX = 0f
+    private var draftY = 0f
+    private var extraBottom = 0f
+    private val draftFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val draftLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    fun setDraft(page: Int, x: Float, y: Float, note: Annotation?) {
+        draftPage = page
+        draftX = x
+        draftY = y
+        draft = note
+        invalidate()
+    }
+
+    fun clearDraft() {
+        draft = null
+        draftPage = -1
+        extraBottom = 0f
+        clamp()
+        invalidate()
+    }
+
+    /** Scrolls so a point is not hidden behind the editor panel or the keyboard. */
+    fun reveal(page: Int, x: Float, y: Float, coverBottom: Float) {
+        if (width == 0 || page !in pages.indices) return
+        val density = resources.displayMetrics.density
+        extraBottom = max(0f, coverBottom - padBottom)
+        clamp()
+        val rect = pages[page]
+        val visibleBottom = height - coverBottom
+        val screenY = originY() + (rect.top + y) * scale
+        if (screenY < padTop + 24 * density || screenY > visibleBottom - 56 * density) {
+            scrollYpx += screenY - (padTop + (visibleBottom - padTop) * 0.4f)
+        }
+        val screenX = (rect.left + x) * scale - scrollXpx
+        if (screenX < 24 * density || screenX > width - 24 * density) {
+            scrollXpx += screenX - width / 2f
+        }
+        clamp()
+        invalidate()
+    }
+
+    private fun drawDraft(canvas: Canvas) {
+        val unit = resources.displayMetrics.density / scale
+        draft?.let { note ->
+            note.draw(canvas)
+            note.bounds()?.let { box ->
+                val area = RectF(box)
+                area.inset(-5 * unit, -4 * unit)
+                draftFill.color = (Palette.accent and 0x00FFFFFF) or 0x30000000
+                canvas.drawRoundRect(area, 4 * unit, 4 * unit, draftFill)
+                draftLine.color = Palette.accent
+                draftLine.strokeWidth = 1.5f * unit
+                draftLine.pathEffect = DashPathEffect(floatArrayOf(6 * unit, 4 * unit), 0f)
+                canvas.drawRoundRect(area, 4 * unit, 4 * unit, draftLine)
+            }
+        }
+        // A target on the exact point where the text will start.
+        draftLine.pathEffect = null
+        draftLine.color = Palette.accent
+        draftLine.strokeWidth = 2f * unit
+        val ring = 7 * unit
+        canvas.drawCircle(draftX, draftY, ring, draftLine)
+        canvas.drawLine(draftX - ring * 1.9f, draftY, draftX + ring * 1.9f, draftY, draftLine)
+        canvas.drawLine(draftX, draftY - ring * 1.9f, draftX, draftY + ring * 1.9f, draftLine)
+    }
 
     private fun clamp() {
         scrollXpx = scrollXpx.coerceIn(0f, maxScrollX())
@@ -227,6 +301,7 @@ class ReaderView(context: Context) : View(context) {
             canvas.translate(rect.left, rect.top)
             store?.page(i)?.forEach { it.draw(canvas) }
             if (i == strokePage) stroke?.draw(canvas)
+            if (i == draftPage) drawDraft(canvas)
             canvas.restore()
         }
         canvas.restore()
@@ -241,7 +316,7 @@ class ReaderView(context: Context) : View(context) {
     }
 
     private fun originY(): Float {
-        val free = height - padTop - padBottom
+        val free = height - padTop - padBottom - extraBottom
         val content = docHeight * scale
         return if (content < free) padTop + (free - content) / 2 else padTop - scrollYpx
     }
@@ -306,7 +381,7 @@ class ReaderView(context: Context) : View(context) {
                     val highlight = tool == Tool.HIGHLIGHT
                     val color = if (highlight) (inkColor and 0x00FFFFFF) or 0x55000000 else inkColor
                     strokePage = page
-                    stroke = Annotation.Stroke(color, if (highlight) 14f else penWidth,
+                    stroke = Annotation.Stroke(color, if (highlight) markerWidth else penWidth,
                         mutableListOf(local(page, fx, fy)))
                 } else if (tool == Tool.ERASER) {
                     erase(fx, fy)

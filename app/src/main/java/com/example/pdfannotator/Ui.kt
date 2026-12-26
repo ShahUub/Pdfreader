@@ -14,12 +14,15 @@ import android.view.WindowInsets
 import android.widget.ImageView
 
 object Palette {
-    val background = Color.rgb(15, 16, 32)
-    val surface = Color.rgb(30, 31, 54)
-    val island = Color.argb(245, 8, 8, 12)
-    val accent = Color.rgb(124, 92, 255)
+    val background = Color.rgb(11, 17, 26)
+    val surface = Color.rgb(22, 32, 46)
+    val island = Color.argb(245, 6, 10, 14)
+    val green = Color.rgb(16, 190, 130)
+    val blue = Color.rgb(47, 128, 237)
+    // A solid colour between the two, for outlines and small highlights.
+    val accent = Color.rgb(30, 166, 190)
     val pink = Color.rgb(255, 92, 122)
-    val muted = Color.rgb(160, 162, 190)
+    val muted = Color.rgb(150, 165, 185)
 }
 
 fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -31,7 +34,7 @@ fun Context.rounded(fill: Int, radius: Int, outline: Int? = null) = GradientDraw
 }
 
 fun Context.gradient(radius: Int) = GradientDrawable(
-    GradientDrawable.Orientation.TL_BR, intArrayOf(Palette.accent, Palette.pink)
+    GradientDrawable.Orientation.TL_BR, intArrayOf(Palette.green, Palette.blue)
 ).apply { cornerRadius = dp(radius).toFloat() }
 
 /** Adds a touch ripple on top of an optional background. */
