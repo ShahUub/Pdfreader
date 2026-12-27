@@ -12,6 +12,7 @@ All notable changes to this project are listed here.
 - The size button no longer switches tools: the marker keeps its own width, and with the Text or
   Math tool it changes the text size.
 - The tool row is drawn as one view, so the highlight on the first and last tool can no longer be clipped.
+- Color wheel with a brightness bar, hex code, saved colours and 18 basic colours. The last colour is remembered.
 - New green-to-blue colour scheme and a new app icon (adaptive, with a themed-icon version).
 
 ## 2.0

@@ -29,6 +29,7 @@ class ReaderActivity : Activity() {
     private lateinit var island: LinearLayout
     private lateinit var dock: LinearLayout
     private lateinit var editor: NoteEditor
+    private lateinit var colorPanel: ColorPanel
     private lateinit var collapsed: LinearLayout
     private lateinit var expanded: LinearLayout
     private lateinit var options: LinearLayout
@@ -58,6 +59,7 @@ class ReaderActivity : Activity() {
         reader = ReaderView(this).apply {
             setBackgroundColor(Palette.background)
             night = getPreferences(MODE_PRIVATE).getBoolean("night", false)
+            inkColor = getPreferences(MODE_PRIVATE).getInt("ink", Color.RED)
             onPageChanged = ::pageChanged
             onTextRequest = ::askForNote
             onTap = ::toggleBars
@@ -74,6 +76,19 @@ class ReaderActivity : Activity() {
         screen.addView(editor, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
             setMargins(dp(10), 0, dp(10), dp(10))
         })
+        colorPanel = ColorPanel(this).apply {
+            visibility = View.GONE
+            onColor = { color ->
+                reader.inkColor = color
+                getPreferences(MODE_PRIVATE).edit().putInt("ink", color).apply()
+                updateColorDot()
+                updateDraft()
+            }
+            onClose = { close() }
+        }
+        screen.addView(colorPanel, FrameLayout.LayoutParams(
+            minOf(dp(330), resources.displayMetrics.widthPixels - dp(24)), WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(150) })
         editor.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (editor.visibility == View.VISIBLE && bottom - top != oldBottom - oldTop) revealNote()
         }
@@ -139,7 +154,7 @@ class ReaderActivity : Activity() {
             addView(colorDot, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
             isClickable = true
             isFocusable = true
-            onTap { toggleOptions("color") }
+            onTap { toggleColorPanel() }
         }
         updateColorDot()
         undoButton = iconButton(R.drawable.ic_undo, "Undo") { history(true) }
@@ -216,41 +231,39 @@ class ReaderActivity : Activity() {
         view.animate().alpha(1f).setDuration(160).start()
     }
 
+    private fun toggleColorPanel() {
+        if (colorPanel.visibility == View.VISIBLE) {
+            colorPanel.close()
+            return
+        }
+        options.visibility = View.GONE
+        colorPanel.open(reader.inkColor)
+        fade(colorPanel)
+    }
+
     private fun toggleOptions(kind: String) {
+        if (colorPanel.visibility == View.VISIBLE) colorPanel.close()
         if (options.visibility == View.VISIBLE && options.tag == kind) {
             options.visibility = View.GONE
             return
         }
         options.removeAllViews()
         options.tag = kind
-        if (kind == "color") {
-            val colors = listOf("Red" to Color.RED, "Black" to Color.BLACK, "Blue" to Color.BLUE,
-                "Green" to Color.rgb(0, 150, 70), "Yellow" to Color.YELLOW, "Magenta" to Color.MAGENTA)
-            colors.forEach { (name, value) ->
-                options.addView(swatch(name, value, 28, reader.inkColor == value) {
-                    reader.inkColor = value
-                    updateColorDot()
-                    updateDraft()
-                    toggleOptions("color")
-                }, square(44))
+        // The size button adjusts whichever tool is active, and never switches tools.
+        when (reader.tool) {
+            Tool.HIGHLIGHT -> sizeChoices(
+                listOf("Thin" to 8f, "Medium" to 14f, "Thick" to 22f, "Extra thick" to 32f),
+                reader.markerWidth) { reader.markerWidth = it }
+            Tool.TEXT, Tool.MATH -> sizeChoices(
+                listOf("Small" to 12f, "Medium" to 18f, "Large" to 26f, "Huge" to 36f),
+                noteSize) {
+                noteSize = it
+                editor.setSize(it)
+                updateDraft()
             }
-        } else {
-            // The size button adjusts whichever tool is active, and never switches tools.
-            when (reader.tool) {
-                Tool.HIGHLIGHT -> sizeChoices(
-                    listOf("Thin" to 8f, "Medium" to 14f, "Thick" to 22f, "Extra thick" to 32f),
-                    reader.markerWidth) { reader.markerWidth = it }
-                Tool.TEXT, Tool.MATH -> sizeChoices(
-                    listOf("Small" to 12f, "Medium" to 18f, "Large" to 26f, "Huge" to 36f),
-                    noteSize) {
-                    noteSize = it
-                    editor.setSize(it)
-                    updateDraft()
-                }
-                else -> sizeChoices(
-                    listOf("Fine" to 1f, "Medium" to 2.5f, "Thick" to 5f, "Extra thick" to 9f),
-                    reader.penWidth) { reader.penWidth = it }
-            }
+            else -> sizeChoices(
+                listOf("Fine" to 1f, "Medium" to 2.5f, "Thick" to 5f, "Extra thick" to 9f),
+                reader.penWidth) { reader.penWidth = it }
         }
         options.visibility = View.VISIBLE
         fade(options)
@@ -328,6 +341,7 @@ class ReaderActivity : Activity() {
     private fun setAnnotating(value: Boolean) {
         annotating = value
         if (!value && editor.visibility == View.VISIBLE) finishNote()
+        if (!value) colorPanel.close()
         collapsed.visibility = if (value) View.GONE else View.VISIBLE
         expanded.visibility = if (value) View.VISIBLE else View.GONE
         options.visibility = View.GONE
@@ -444,7 +458,11 @@ class ReaderActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (editor.visibility == View.VISIBLE) finishNote() else super.onBackPressed()
+        when {
+            colorPanel.visibility == View.VISIBLE -> colorPanel.close()
+            editor.visibility == View.VISIBLE -> finishNote()
+            else -> super.onBackPressed()
+        }
     }
 
     private fun history(undo: Boolean) {

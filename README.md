@@ -15,7 +15,7 @@ write typeset math, and export the result as a new PDF. Everything stays on your
 **Annotating**
 - A floating *island* with pen, marker, text, math and eraser tools
 - Text and math are shown live on the page while you type, and you can tap to move them
-- Undo and redo, color and pen-width pickers, two-finger scroll and zoom while drawing
+- Undo and redo, a full color wheel (with hex codes and saved colors), pen-width pickers, two-finger scroll and zoom while drawing
 - Annotations are stored in page coordinates, so they stay in place at any zoom
 - Autosave, and export to a new annotated PDF
 
